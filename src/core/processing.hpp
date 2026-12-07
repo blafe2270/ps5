@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "core/stick_shape.hpp"
 #include "core/types.hpp"
 
 namespace edgepad {
@@ -43,12 +44,20 @@ struct StickSettings {
     float rcFilter = 0.0f;
     bool invertX = false;
     bool invertY = false;
+    // Optional controller feel profile (core/stick_shape.hpp): one shaped pass that replaces the
+    // dead zone / curve chain above. Off by default, so those settings stay in charge.
+    StickConfig feel;
 
     bool operator==(const StickSettings&) const = default;
 };
 
 // True when the settings leave the stick exactly as the controller sends it (1:1).
 bool isOneToOne(const StickSettings& s);
+
+// True when the Sticks tab's own dead zone / curve / outer dead zone chain shapes the stick. A feel
+// profile replaces that chain for its stick (core/stick_shape.hpp), so exactly one of the two ever
+// runs; this is the one place that decides, shared by the pipeline, isOneToOne and the GUI.
+bool usesManualStickChain(const StickSettings& s);
 
 // The anti-dead zone eases in over the first two sensor steps of stick travel: the output reaches
 // the anti-dead zone (the edge of the game's own dead zone) right away, but a resting stick that
@@ -150,7 +159,8 @@ float clamp11(float v);
 // Maps t (0..1, distance travelled past the dead zone) through a response curve.
 float applyCurve(float t, Curve curve, float intensity, const std::vector<CurvePoint>& custom);
 
-// Full stick chain: invert -> dead zone -> curve -> anti-dead zone -> outer dead zone.
+// Full stick chain: invert -> one of (feel profile) or (dead zone -> curve -> anti-dead zone ->
+// outer dead zone). Exactly one of the two shapes the axes, so nothing is processed twice.
 Vec2 processStick(float x, float y, const StickSettings& s);
 
 // Turbo / rapid fire timing: while active, alternates on and off so that a new press starts
@@ -192,10 +202,14 @@ class TriggerProcessor {
 public:
     float apply(float value, const TriggerSettings& s, float dtSeconds = 0.0f);
     void reset();
+    // True while the trigger produces input: after its dead zone / hair trigger, before the turbo
+    // pulses. This is the state the game's own press bit is built from.
+    bool active() const { return active_; }
 
 private:
     float hair(float value, const TriggerSettings& s);
 
+    bool active_ = false;  // the processed trigger is not zero (turbo excluded)
     bool pressed_ = false;
     float extreme_ = 0.0f;  // deepest point while pressed, shallowest point while released
     Turbo turbo_;

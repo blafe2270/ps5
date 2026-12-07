@@ -234,14 +234,19 @@ void drawStickView(const char* id, float size, const StickSettings& s, float raw
     dl->AddCircleFilled(c, r, kPanel, 64);
     dl->AddLine(c - ImVec2(r, 0), c + ImVec2(r, 0), kGrid);
     dl->AddLine(c - ImVec2(0, r), c + ImVec2(0, r), kGrid);
-    if (s.shape == DeadzoneShape::Radial) {
-        dl->AddCircleFilled(c, r * s.deadzone, kDeadzone, 48);
-    } else {
-        const float d = r * s.deadzone;
+    // The dead zone that is really in use: the profile declares its own (stickDeadzone), or the
+    // manual one is drawn when no profile is on.
+    const bool manual = usesManualStickChain(s);
+    const StickDeadzone feel = stickDeadzone(s.feel);
+    const float radial = manual ? (s.shape == DeadzoneShape::Radial ? s.deadzone : 0.0f) : feel.radial;
+    if (radial > 0.0f) dl->AddCircleFilled(c, r * radial, kDeadzone, 48);
+    const float axial = manual ? (s.shape == DeadzoneShape::Axial ? s.deadzone : 0.0f) : feel.axial;
+    if (axial > 0.0f) {
+        const float d = r * axial;
         dl->AddRectFilled(c - ImVec2(r, d), c + ImVec2(r, d), kDeadzone);
         dl->AddRectFilled(c - ImVec2(d, r), c + ImVec2(d, r), kDeadzone);
     }
-    dl->AddCircle(c, r * (1.0f - s.outerDeadzone), kGrid, 64, 1.0f);
+    if (manual) dl->AddCircle(c, r * (1.0f - s.outerDeadzone), kGrid, 64, 1.0f);
     dl->AddCircle(c, r, IM_COL32(70, 78, 96, 255), 64, 1.5f);
 
     const ImVec2 raw = c + ImVec2(clamp11(rawX) * r, -clamp11(rawY) * r);
@@ -291,7 +296,7 @@ bool drawCurveView(const char* id, float size, StickSettings& s, float rawMagnit
     dl->AddText(p0 + ImVec2(8, 6), kMuted, "response");
 
     bool changed = false;
-    if (s.curve == Curve::Custom) {
+    if (s.curve == Curve::Custom && usesManualStickChain(s)) {  // a feel profile ignores the drawn curve
         // Custom points live in "throw past the dead zone" space, drawn on the same axes.
         const ImVec2 mouse = ImGui::GetIO().MousePos;
         if (ImGui::IsItemActivated()) {
@@ -746,6 +751,45 @@ private:
         changed_ |= drawCurveView("curve", size, s, std::hypot(rawX, rawY), dragIndex);
 
         ImGui::PushItemWidth(-ImGui::GetFontSize() * 9.5f);
+        // Controller feel profile. Off keeps the dead zone / curve chain below in charge; a profile
+        // is one shaped pass that replaces it, so this stick is never processed twice.
+        int feelMode = s.feel.enabled ? static_cast<int>(s.feel.profile) + 1 : 0;
+        static const char* const kFeelModes[] = {
+            "Off (use the settings below)",
+            stickProfileLabel(StickProfile::PlayStationStock),
+            stickProfileLabel(StickProfile::XboxFeel),
+            stickProfileLabel(StickProfile::GameSirRaw),
+        };
+        if (ImGui::Combo("Feel profile", &feelMode, kFeelModes, IM_ARRAYSIZE(kFeelModes))) {
+            s.feel.enabled = feelMode > 0;
+            if (feelMode > 0) s.feel.profile = static_cast<StickProfile>(feelMode - 1);
+            else s.feel.gamesirRawMode = false;  // the raw range only exists with a profile
+            changed_ = true;
+        }
+        helpMarker(
+            "A controller feel profile shapes this stick in one pass and replaces the dead zone, curve and "
+            "outer dead zone below (they are greyed out while a profile is on).\n\n"
+            "PlayStation stock: direct pass-through - no dead zone, no curve, no boundary change.\n\n"
+            "Xbox feel: a 2% per-axis dead zone, a 5% radial dead zone that rescales smoothly out of it, a 1.15 "
+            "response curve and a 1.06 outer gain, like an Xbox Series pad.\n\n"
+            "GameSir raw: GameSir's Raw range. Every point is pushed radially out onto the square the stick's "
+            "circle fits in, so a 45-degree push reaches the full corner (1, 1) instead of stopping at about "
+            "0.707, with a 1.08 outer gain.\n\n"
+            "The numbers are StickConfig in the config file and can be tuned there.");
+        const bool gameSirRaw = s.feel.gamesirRawMode || s.feel.profile == StickProfile::GameSirRaw;
+        ImGui::BeginDisabled(!s.feel.enabled || s.feel.profile == StickProfile::GameSirRaw);
+        bool rawRange = gameSirRaw;
+        if (ImGui::Checkbox("GameSir raw range", &rawRange)) {
+            s.feel.gamesirRawMode = rawRange;
+            changed_ = true;
+        }
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("The GameSir Raw range on its own or on top of PlayStation stock or Xbox feel. It is "
+                              "always on for the GameSir raw profile.");
+
+        // One predicate decides which chain shapes this stick, so the controls a profile replaces
+        // are greyed out together.
+        ImGui::BeginDisabled(!usesManualStickChain(s));
         changed_ |= sliderPercent("Dead zone", &s.deadzone, 0, 40,
                                   "Stick movement inside this circle is ignored. 0% = 1:1: the game's own dead "
                                   "zone handles resting noise, like playing on the controller directly. Raise it "
@@ -757,9 +801,11 @@ private:
                                   "starts at this value - where the game starts to react - so the tiniest movement "
                                   "registers. It adds no dead zone of its own. Set it to about the game's dead zone "
                                   "(often 10-25%); higher makes small movements jump.");
+        changed_ |= enumCombo("Dead zone shape", s.shape, shapeLabel);
         changed_ |= enumCombo("Response curve", s.curve, curveLabel);
         ImGui::BeginDisabled(s.curve == Curve::Default || s.curve == Curve::Custom);
         changed_ |= sliderPercent("Curve strength", &s.curveIntensity, 0, 100);
+        ImGui::EndDisabled();
         ImGui::EndDisabled();
 
         float rc = s.rcFilter * 100.0f;
@@ -782,7 +828,6 @@ private:
             "treat it as aim-assist abuse - check the rules of the game you play.\n\n"
             "Ctrl+click the slider to type an exact value.");
 
-        changed_ |= enumCombo("Dead zone shape", s.shape, shapeLabel);
         changed_ |= ImGui::Checkbox("Invert X", &s.invertX);
         ImGui::SameLine();
         changed_ |= ImGui::Checkbox("Invert Y", &s.invertY);
@@ -796,8 +841,8 @@ private:
             changed_ = true;
         }
         ImGui::EndDisabled();
-        ImGui::SetItemTooltip("No dead zones, default curve, no RC filter: the game gets this stick exactly as the "
-                              "controller sends it, step for step.");
+        ImGui::SetItemTooltip("No feel profile, no dead zones, default curve, no RC filter: the game gets this stick "
+                              "exactly as the controller sends it, step for step.");
         if (s.curve == Curve::Custom) {
             ImGui::SameLine();
             if (ImGui::Button("Reset curve")) {
@@ -1896,6 +1941,9 @@ private:
                           "controller sends. Make 1:1 resets a stick back to that.");
         ImGui::BulletText("Anti-dead zone: makes the game's own dead zone smaller - the tiniest movement registers. "
                           "Dead zone: ignores a drifting stick (or use Calibrate sticks).");
+        ImGui::BulletText("Feel profiles, per stick: PlayStation stock (exact pass-through), Xbox feel (XInput-like "
+                          "dead zones and curve) and GameSir raw (square corners). A profile replaces the dead zone "
+                          "and curve controls for that stick.");
         ImGui::BulletText("Curves: Quick, Precise, Steady, Digital and Dynamic mirror the DualSense Edge presets; "
                           "Custom lets you drag your own curve.");
         ImGui::BulletText("RC filter: positive values smooth the stick (RC low-pass), negative values flip it to "

@@ -153,6 +153,7 @@ if(EDGEPAD_BUILD_TESTS)
   add_executable(edgepad_tests
     tests/test_main.cpp
     tests/test_processing.cpp
+    tests/test_stick_shape.cpp
     tests/test_dualsense.cpp
     tests/test_pipeline.cpp
     tests/test_config.cpp

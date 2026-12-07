@@ -51,6 +51,7 @@ private:
     void resetLayers();
 
     ButtonMask previous_ = 0;      // raw buttons of the previous report
+    ButtonMask previousHeld_ = 0;  // the same, with hair-triggered L2 / R2 as the game sees them
     ButtonMask suppressed_ = 0;    // swallowed by an Fn combo until released
     ButtonMask prevSources_ = 0;   // remappable sources (incl. touchpad zones) of the previous report
     ButtonMask shiftLatched_ = 0;  // sources pressed while the shift button was held

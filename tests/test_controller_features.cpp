@@ -72,6 +72,58 @@ TEST_CASE("gyro: precision slows small movements only, fast turns keep full sens
     }
 }
 
+TEST_CASE("hair trigger: gyro aiming on L2 starts with the trigger, not the controller's button bit") {
+    Config cfg = Config::defaults();
+    cfg.active().gyro = plainGyro();
+    cfg.active().gyro.activation = GyroActivation::WhileHeld;
+    cfg.active().gyro.button = Button::L2;
+    cfg.active().l2.mode = TriggerMode::HairTrigger;
+    cfg.active().l2.deadzone = 0.2f;  // the activation point
+    cfg.normalize();
+    Pipeline p;
+    InputState in = gyroTurn(90.0f);
+    in.buttons = 0;  // the controller's own L2 bit comes later than the activation point
+    in.l2 = 0.1f;
+    OutputState out = p.process(in, cfg, 0.004f);
+    CHECK(out.l2 == 0.0f);
+    CHECK(out.rx == 0.0f);
+    in.l2 = 0.25f;  // past the hair trigger's activation point
+    out = p.process(in, cfg, 0.004f);
+    CHECK(out.l2 == 1.0f);
+    CHECK(out.rx < 0.0f);  // the gyro is already aiming: no lag behind the shot
+    in.l2 = 0.1f;          // eased off below the activation point
+    out = p.process(in, cfg, 0.004f);
+    CHECK(out.l2 == 0.0f);
+    CHECK(out.rx == 0.0f);
+
+    // Toggle activation follows the same press, even without the controller's bit.
+    cfg.active().gyro.activation = GyroActivation::Toggle;
+    p.reset();
+    in.buttons = 0;
+    in.l2 = 0.1f;
+    CHECK(p.process(in, cfg, 0.004f).rx == 0.0f);
+    in.l2 = 0.25f;
+    CHECK(p.process(in, cfg, 0.004f).rx < 0.0f);  // toggled on by the hair trigger press
+    in.l2 = 0.1f;
+    CHECK(p.process(in, cfg, 0.004f).rx < 0.0f);  // stays on while the trigger rests
+    in.l2 = 0.25f;
+    CHECK(p.process(in, cfg, 0.004f).rx == 0.0f);  // a new press toggles it off
+}
+
+TEST_CASE("gyro aiming: an untouched analog trigger still follows the controller's own bit") {
+    Config cfg = Config::defaults();
+    cfg.active().gyro = plainGyro();
+    cfg.active().gyro.activation = GyroActivation::WhileHeld;
+    cfg.active().gyro.button = Button::L2;
+    cfg.normalize();
+    Pipeline p;
+    InputState in = gyroTurn(90.0f);
+    in.l2 = 0.5f;  // touched, but the controller has not set its L2 bit
+    CHECK(p.process(in, cfg, 0.004f).rx == 0.0f);
+    in.buttons = bit(Button::L2);
+    CHECK(p.process(in, cfg, 0.004f).rx < 0.0f);
+}
+
 TEST_CASE("gyro: second button and precision are saved, a duplicate second button is dropped") {
     Config cfg = Config::defaults();
     GyroSettings& g = cfg.profiles[1].gyro;

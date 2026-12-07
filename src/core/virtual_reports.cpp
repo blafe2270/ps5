@@ -6,6 +6,7 @@
 
 #include "core/axis.hpp"
 #include "core/dualsense.hpp"
+#include "core/stick_shape.hpp"
 
 namespace edgepad::virtual_reports {
 namespace {
@@ -113,10 +114,10 @@ MotionState remapMotion(const MotionState& motion, const MotionCalibration& from
 
 std::array<uint8_t, kDs4ReportSize> buildDs4Report(const OutputState& s, uint8_t counter) {
     std::array<uint8_t, kDs4ReportSize> r{};
-    r[0] = stickToRaw(s.lx);
-    r[1] = stickToRaw(-s.ly);  // DualShock 4: 0 = up
-    r[2] = stickToRaw(s.rx);
-    r[3] = stickToRaw(-s.ry);
+    r[0] = toReportByte(s.lx);
+    r[1] = toReportByte(-s.ly);  // DualShock 4: 0 = up
+    r[2] = toReportByte(s.rx);
+    r[3] = toReportByte(-s.ry);
 
     const bool up = has(s.buttons, Button::DpadUp), down = has(s.buttons, Button::DpadDown);
     const bool left = has(s.buttons, Button::DpadLeft), right = has(s.buttons, Button::DpadRight);
@@ -197,10 +198,10 @@ XusbReport buildXusbReport(const OutputState& s) {
     set(Button::DpadRight, xusb::kDpadRight);
     r.leftTrigger = triggerToRaw(s.l2);
     r.rightTrigger = triggerToRaw(s.r2);
-    r.thumbLX = stickToThumb(s.lx);
-    r.thumbLY = stickToThumb(s.ly);
-    r.thumbRX = stickToThumb(s.rx);
-    r.thumbRY = stickToThumb(s.ry);
+    r.thumbLX = toThumbAxis(s.lx);
+    r.thumbLY = toThumbAxis(s.ly);
+    r.thumbRX = toThumbAxis(s.rx);
+    r.thumbRY = toThumbAxis(s.ry);
     return r;
 }
 

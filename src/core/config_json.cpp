@@ -26,6 +26,8 @@ std::string_view enumId(FnMode v) { return fnModeId(v); }
 template <>
 std::string_view enumId(DeadzoneShape v) { return v == DeadzoneShape::Axial ? "axial" : "radial"; }
 template <>
+std::string_view enumId(StickProfile v) { return stickProfileId(v); }
+template <>
 std::string_view enumId(TriggerMode v) { return v == TriggerMode::HairTrigger ? "hair" : "analog"; }
 template <>
 std::string_view enumId(TriggerResistance v) { return v == TriggerResistance::Wall ? "wall" : "off"; }
@@ -87,6 +89,30 @@ const json* child(const json& j, const char* key) {
     return (it != j.end() && it->is_object()) ? &*it : nullptr;
 }
 
+json feelToJson(const StickConfig& c) {
+    return {
+        {"enabled", c.enabled},
+        {"profile", enumId(c.profile)},
+        {"gamesir_raw_mode", c.gamesirRawMode},
+        {"axial_deadzone", c.axialDeadzone},
+        {"radial_deadzone", c.radialDeadzone},
+        {"response_exponent", c.responseExponent},
+        {"outer_gain", c.outerGain},
+        {"gamesir_gain", c.gameSirGain},
+    };
+}
+
+void feelFromJson(const json& j, StickConfig& c) {
+    readBool(j, "enabled", c.enabled);
+    readEnum(j, "profile", c.profile);
+    readBool(j, "gamesir_raw_mode", c.gamesirRawMode);
+    readFloat(j, "axial_deadzone", c.axialDeadzone);
+    readFloat(j, "radial_deadzone", c.radialDeadzone);
+    readFloat(j, "response_exponent", c.responseExponent);
+    readFloat(j, "outer_gain", c.outerGain);
+    readFloat(j, "gamesir_gain", c.gameSirGain);
+}
+
 json stickToJson(const StickSettings& s) {
     json curve = json::array();
     for (const auto& p : s.customCurve) curve.push_back({p.x, p.y});
@@ -95,6 +121,7 @@ json stickToJson(const StickSettings& s) {
         {"outer_deadzone", s.outerDeadzone},
         {"anti_deadzone", s.antiDeadzone},
         {"shape", enumId(s.shape)},
+        {"feel", feelToJson(s.feel)},
         {"curve", enumId(s.curve)},
         {"curve_intensity", s.curveIntensity},
         {"custom_curve", curve},
@@ -114,6 +141,7 @@ void stickFromJson(const json& j, StickSettings& s) {
     readFloat(j, "rc_filter", s.rcFilter);
     readBool(j, "invert_x", s.invertX);
     readBool(j, "invert_y", s.invertY);
+    if (const json* f = child(j, "feel")) feelFromJson(*f, s.feel);
     auto it = j.find("custom_curve");
     if (it != j.end() && it->is_array()) {
         s.customCurve.clear();

@@ -205,6 +205,7 @@ OutputState Pipeline::process(const InputState& in, Config& cfg, float dtSeconds
         r2_.reset();
         gyro_.reset();
         resetLayers();
+        previousHeld_ = 0;
         out.lx = in.lx;
         out.ly = in.ly;
         out.rx = in.rx;
@@ -235,10 +236,25 @@ OutputState Pipeline::process(const InputState& in, Config& cfg, float dtSeconds
     rightOut = rightFilter_.amplify(rightOut, p.rightStick.rcFilter, dtSeconds, rightActive);
     if (p.swapSticks) std::swap(leftOut, rightOut);
 
+    // Triggers before the gyro: aiming follows the trigger as the game gets it. A hair trigger
+    // fires a full press at its activation point, well before the controller sets its own L2 / R2
+    // bit, so gyro aiming would otherwise start later than the shot.
+    out.l2 = l2_.apply(in.l2, p.l2, dtSeconds);
+    out.r2 = r2_.apply(in.r2, p.r2, dtSeconds);
+    ButtonMask held = pressed;
+    auto followTrigger = [&](Button b, const TriggerProcessor& trigger, const TriggerSettings& t) {
+        if (t.mode != TriggerMode::HairTrigger) return;
+        held = trigger.active() ? (held | bit(b)) : (held & ~bit(b));
+    };
+    followTrigger(Button::L2, l2_, p.l2);
+    followTrigger(Button::R2, r2_, p.r2);
+    const ButtonMask newlyHeld = held & ~previousHeld_;
+    previousHeld_ = held;
+
     // Gyro aiming adds to the right stick.
     const ButtonMask gyroButtons = bit(p.gyro.button) | (p.gyro.button2 ? bit(*p.gyro.button2) : 0);
-    const Vec2 gyro = gyro_.update(in.motion, p.gyro, cfg.settings.gyroBias, (pressed & gyroButtons) != 0,
-                                   (newlyPressed & gyroButtons) != 0, dtSeconds);
+    const Vec2 gyro = gyro_.update(in.motion, p.gyro, cfg.settings.gyroBias, (held & gyroButtons) != 0,
+                                   (newlyHeld & gyroButtons) != 0, dtSeconds);
     if (gyro.x != 0.0f || gyro.y != 0.0f) {
         // Never longer than full deflection, or than the stick alone (whose corners may reach a
         // bit further): without gyro movement the stick stays exactly as it is.
@@ -254,8 +270,6 @@ OutputState Pipeline::process(const InputState& in, Config& cfg, float dtSeconds
     out.ly = leftOut.y;
     out.rx = rightOut.x;
     out.ry = rightOut.y;
-    out.l2 = l2_.apply(in.l2, p.l2, dtSeconds);
-    out.r2 = r2_.apply(in.r2, p.r2, dtSeconds);
     out.buttons |= triggerButton(in, out.l2, Button::L2, isOneToOne(p.l2)) |
                    triggerButton(in, out.r2, Button::R2, isOneToOne(p.r2));
 
@@ -419,6 +433,7 @@ void Pipeline::resetLayers() {
 
 void Pipeline::reset() {
     previous_ = 0;
+    previousHeld_ = 0;
     suppressed_ = 0;
     lastProfile_ = -1;
     resetLayers();

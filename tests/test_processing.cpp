@@ -1,6 +1,8 @@
 #include <doctest/doctest.h>
 
+#include <array>
 #include <cmath>
+#include <cstdint>
 
 #include "core/processing.hpp"
 
@@ -78,6 +80,39 @@ TEST_CASE("invert flips an axis") {
     StickSettings s;
     s.invertY = true;
     CHECK(processStick(0.0f, 0.8f, s).y < 0.0f);
+}
+
+TEST_CASE("feel profile: a profile is the stick's only processing pass") {
+    StickSettings s;
+    s.deadzone = 0.5f;         // would swallow this movement
+    s.outerDeadzone = 0.4f;
+    s.antiDeadzone = 0.3f;
+    s.curve = Curve::Digital;  // would jump straight to full
+    s.shape = DeadzoneShape::Axial;
+    s.feel.enabled = true;
+    s.feel.profile = StickProfile::PlayStationStock;
+    const Vec2 out = processStick(0.1f, -0.2f, s);
+    CHECK(out.x == 0.1f);  // the profile replaces the manual chain: no second pass
+    CHECK(out.y == -0.2f);
+    CHECK(isOneToOne(s));  // a PlayStation stock pass-through is still exactly 1:1
+
+    // The GameSir raw range switches the same pass-through to the expanded square range.
+    s.feel.gamesirRawMode = true;
+    CHECK_FALSE(isOneToOne(s));
+    const Vec2 corner = processStick(0.5f, 0.5f, s);
+    CHECK(corner.x == doctest::Approx(0.5f * std::sqrt(2.0f) * 1.08f));
+    CHECK(corner.y == corner.x);
+
+    // Xbox feel replaces the chain with its own dead zone, curve and gain.
+    StickSettings xbox;
+    xbox.feel.enabled = true;
+    xbox.feel.profile = StickProfile::XboxFeel;
+    CHECK(processStick(0.01f, 0.0f, xbox).x == 0.0f);  // inside the profile's dead zone
+    CHECK(processStick(1.0f, 0.0f, xbox).x == 1.0f);   // full output at full deflection
+    CHECK_FALSE(isOneToOne(xbox));
+    // The invert switches stay in front of the profile, for either stick.
+    xbox.invertY = true;
+    CHECK(processStick(0.0f, 0.5f, xbox).y < 0.0f);
 }
 
 TEST_CASE("every curve starts at 0, ends at 1 and never goes backwards") {
@@ -193,6 +228,102 @@ TEST_CASE("hair trigger is fully on or off") {
     t.mode = TriggerMode::HairTrigger;
     CHECK(processTrigger(0.01f, t) == 0.0f);
     CHECK(processTrigger(0.1f, t) == 1.0f);
+}
+
+TEST_CASE("hair trigger: never fires below the activation point, always eases off to release") {
+    TriggerSettings t;
+    t.mode = TriggerMode::HairTrigger;
+    t.deadzone = 0.2f;
+    t.hairResetDistance = 0.02f;
+    TriggerProcessor p;
+    for (int i = 0; i <= 400; ++i) {
+        CHECK(p.apply(0.2f * static_cast<float>(i) / 400.0f, t) == 0.0f);
+    }
+    const float firstPress = 0.2f + 1.0f / 255.0f;  // one sensor step past the activation point
+    CHECK(p.apply(firstPress, t) == 1.0f);           // a full press, right away
+    // Easing off by less than the reset distance never releases, even over a long, slow drift.
+    float deepest = firstPress;
+    for (int i = 1; i <= 200; ++i) {
+        deepest = firstPress + 0.3f * static_cast<float>(i) / 200.0f;
+        CHECK(p.apply(deepest, t) == 1.0f);
+    }
+    CHECK(p.apply(deepest - 0.015f, t) == 1.0f);  // 1.5% up: still held
+    CHECK(p.apply(deepest - 0.021f, t) == 0.0f);  // 2.1% up: released, without letting go
+    CHECK(p.apply(deepest - 0.005f, t) == 0.0f);  // not far enough back down to fire again
+    CHECK(p.apply(deepest + 0.001f, t) == 1.0f);  // 2.1% down from the lowest point: fires again
+}
+
+TEST_CASE("hair trigger: every press and release follows the configured travel") {
+    TriggerSettings t;
+    t.mode = TriggerMode::HairTrigger;
+    t.deadzone = 0.05f;           // activation point: 5% travel
+    t.hairResetDistance = 0.03f;  // 3% of travel to release, and to fire again
+    const float activation = 0.05f;
+    const float reset = 0.03f;
+    TriggerProcessor p;
+    uint32_t seed = 0x12345678u;  // fixed seed: the same trace on every run
+    auto random = [&]() {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        return static_cast<float>(seed >> 8) / 16777216.0f;
+    };
+    float v = 0.0f;
+    float previous = 0.0f;
+    bool pressed = false;
+    float deepestPressed = 0.0f;   // highest point since the press started
+    float shallowestLoose = 0.0f;  // lowest point since the release
+    for (int i = 0; i < 20000; ++i) {
+        // Snappy flicks mixed with slow squeezes, like a real trigger being worked.
+        const float step = random() < 0.08f ? 0.3f : 0.02f;
+        v = clamp01(v + (random() - 0.45f) * step);
+        const bool now = p.apply(v, t) == 1.0f;
+
+        if (now && !pressed) {  // a fresh press
+            const bool crossedActivation = previous <= activation;
+            const bool travelledReset = v >= shallowestLoose + reset - 1e-6f;
+            CHECK(v > activation);
+            CHECK(static_cast<bool>(crossedActivation || travelledReset));
+            deepestPressed = v;
+        } else if (now) {  // still held
+            CHECK(v > activation);
+            CHECK(v > deepestPressed - reset);  // otherwise it would have released
+            deepestPressed = std::max(deepestPressed, v);
+        } else if (pressed) {  // a release
+            const bool travelledReset = v <= deepestPressed - reset + 1e-6f;
+            const bool backAtRest = v <= activation;
+            CHECK(static_cast<bool>(travelledReset || backAtRest));
+            shallowestLoose = v;
+        } else {  // still released
+            shallowestLoose = std::min(shallowestLoose, v);
+        }
+        pressed = now;
+        previous = v;
+    }
+}
+
+TEST_CASE("hair trigger: a trigger held when EdgePad starts is pressed at once") {
+    TriggerSettings t;
+    t.mode = TriggerMode::HairTrigger;
+    TriggerProcessor p;
+    CHECK(p.apply(0.5f, t) == 1.0f);
+}
+
+TEST_CASE("hair trigger: report based, so the polling rate changes nothing") {
+    TriggerSettings t;
+    t.mode = TriggerMode::HairTrigger;
+    t.deadzone = 0.1f;
+    t.hairResetDistance = 0.04f;
+    const std::array<float, 12> trace{0.0f, 0.05f, 0.12f, 0.3f,  0.4f,  0.36f,
+                                      0.37f, 0.2f,  0.0f,  0.11f, 0.15f, 0.15f};
+    std::array<std::array<float, 12>, 4> results{};
+    int run = 0;
+    for (float dt : {0.001f, 0.004f, 0.016f, 0.0f}) {
+        TriggerProcessor p;
+        for (size_t i = 0; i < trace.size(); ++i) results[static_cast<size_t>(run)][i] = p.apply(trace[i], t, dt);
+        ++run;
+    }
+    for (int r = 1; r < 4; ++r) CHECK(results[static_cast<size_t>(r)] == results[0]);
 }
 
 TEST_CASE("RC filter: the stick counts as moving once it leaves its dead zone") {

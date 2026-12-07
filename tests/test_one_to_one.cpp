@@ -93,6 +93,33 @@ TEST_CASE("diagonals past full throw are not pulled in") {
     CHECK(dz.y == doctest::Approx(0.8f));
 }
 
+TEST_CASE("feel profiles in the pipeline: one pass, exact bytes at both ends") {
+    Config cfg = Config::defaults();
+    cfg.normalize();
+    // PlayStation stock: the profile replaces the manual dead zone and curve, so a value inside
+    // the old dead zone still reaches the game byte for byte (no second processing pass).
+    cfg.active().leftStick.deadzone = 0.4f;
+    cfg.active().leftStick.curve = Curve::Digital;
+    cfg.active().leftStick.feel.enabled = true;
+    cfg.active().leftStick.feel.profile = StickProfile::PlayStationStock;
+    Pipeline p;
+    CHECK(stickToRaw(p.process(parseSticks(140, 128, 128, 128), cfg, 0.004f).lx) == 140);
+    // Add the GameSir raw range: the corner reaches the full corner instead of 0.707 per axis.
+    cfg.active().leftStick.feel.gamesirRawMode = true;
+    const OutputState corner = p.process(parseSticks(255, 255, 128, 128), cfg, 0.004f);  // x, y = full
+    CHECK(stickToRaw(corner.lx) == 255);
+    CHECK(stickToRaw(-corner.ly) == 255);
+    // Xbox feel: inside its radial dead zone the game sees the stick centred; at both ends the
+    // outgoing bytes are exactly 128 / 0 / 255.
+    cfg.active().leftStick = StickSettings{};
+    cfg.active().leftStick.feel.enabled = true;
+    cfg.active().leftStick.feel.profile = StickProfile::XboxFeel;
+    Pipeline q;
+    CHECK(stickToRaw(q.process(parseSticks(131, 130, 128, 128), cfg, 0.004f).lx) == 128);
+    CHECK(stickToRaw(q.process(parseSticks(255, 128, 128, 128), cfg, 0.004f).lx) == 255);
+    CHECK(stickToRaw(q.process(parseSticks(0, 128, 128, 128), cfg, 0.004f).lx) == 0);
+}
+
 TEST_CASE("idle gyro aiming leaves the right stick alone") {
     Config cfg = Config::defaults();
     cfg.profiles[0].gyro.activation = GyroActivation::Always;

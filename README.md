@@ -10,7 +10,7 @@ as a single portable executable, and updates itself from this repository's relea
 
 | Area | What you get |
 | --- | --- |
-| **Sticks** | **Exactly 1:1 by default**: every stick step reaches the game as the controller sent it, diagonals included. **Anti-dead zone** that shrinks the game's own dead zone (it adds none itself), inner / outer dead zone, radial or axial dead zone, invert X/Y, swap sticks, one-click **drift calibration** |
+| **Sticks** | **Exactly 1:1 by default**: every stick step reaches the game as the controller sent it, diagonals included. **Controller feel profiles**, chosen per stick: PlayStation stock (pass-through), Xbox feel (XInput-like dead zones, a 1.15 curve and a 1.06 outer gain) and GameSir raw (the round range pushed out onto the square, so diagonals reach the corners). **Anti-dead zone** that shrinks the game's own dead zone (it adds none itself), inner / outer dead zone, radial or axial dead zone, invert X/Y, swap sticks, one-click **drift calibration** |
 | **Response curves** | DualSense Edge presets (Default, Quick, Precise, Steady, Digital, Dynamic) with adjustable strength, plus a **Custom** curve you drag with the mouse |
 | **RC filter** | GameSir style: a real RC filter on the stick, active only while you move it. Positive = *Smooth* (RC low-pass that removes micro-jitter). Negative = *Amplify*, the same filter flipped, so your own stick movement becomes jitter in the aim direction while your aim speed stays exactly the same |
 | **Triggers** | Dead zone, **trigger stop** (short trigger range), anti-dead zone, **rapid hair trigger** (full press the moment you pull, releases as soon as you ease off, fires again without letting go), **turbo** (1–100 ms between presses, optionally randomized), adaptive-trigger **resistance wall** that makes the stop something you can feel |
@@ -162,6 +162,33 @@ To use an Edge Fn button as a normal button (for example bound to a keyboard key
 the other Fn button or to Mute. It then appears as bindable in the Buttons tab.
 Buttons pressed as part of an Fn combo are never sent to the game.
 
+## Controller feel profiles
+
+Each stick can be shaped by a **feel profile** in the **Sticks** tab. A profile is one pass over the
+stick: pure arithmetic, no allocation, no state and no buffering, so it adds no latency. It replaces
+the manual dead zone / curve / outer dead zone chain for that stick (those controls grey out while a
+profile is on), which is what keeps a stick from ever being processed twice.
+
+The **RC filter** (below) is separate from all of this: it is a stateful low-pass on the stick, it is
+not part of the dead zone / curve chain, and it still applies on top of a profile if you set it.
+
+| Profile | What it does |
+| --- | --- |
+| **PlayStation stock** | Direct pass-through: no dead zone, no curve, no change at the range's edge - exactly what the controller sends |
+| **Xbox feel** | A 2% per-axis (cardinal) dead zone, a 5% radial dead zone that rescales smoothly out of it (no jump at the edge), an Xbox-style response curve (`pow(magnitude, 1.15)`) and a 1.06 outer gain, then a per-axis clamp: full deflection arrives a little early and diagonals get a few percent of outer tolerance, like an Xbox Series pad |
+| **GameSir raw** | GameSir's Raw range: every point is pushed radially out onto the square the round range fits in (`scale = hypot(x, y) / max(|x|, |y|)`), so a 45-degree push reaches the full corner (1, 1) instead of ~0.707 per axis, with a 1.08 outer gain |
+
+**GameSir raw range** can also be ticked on its own, under *PlayStation stock* or *Xbox feel*, so the
+square range combines with either; for the *GameSir raw* profile it is always on. Left and right
+sticks are independent, so the movement stick can be Xbox feel while the aim stick stays
+PlayStation stock.
+
+The numbers (dead zone sizes, curve, gains) live in `StickConfig` in the config file, per stick, for
+example `"left_stick": {"feel": {"enabled": true, "profile": "xbox_feel", "radial_deadzone": 0.05}}`.
+The result is written into the outgoing reports with the same exact conversions as before: a
+`uint8_t` byte for the DualSense / DualShock 4 report and an `int16_t` thumb axis for Xbox 360 and
+uinput.
+
 ## RC filter
 
 Modelled on the RC filter in GameSir's controller software. Both modes only work **while you move
@@ -185,7 +212,9 @@ The filter is time-based, so it feels the same at 250 Hz or 1000 Hz.
    is reversed for you, flip **Invert X** or **Invert Y**.
 4. Set **Anti-dead zone** to about the game's own stick dead zone so tiny movements register.
 
-The gyro adds to the right stick, so the stick still handles big turns.
+The gyro adds to the right stick, so the stick still handles big turns. With a **hair trigger** on
+L2 or R2, the gyro turns on with the trigger's activation point - the press the game gets - not with
+the controller's own button bit, so aiming starts on the same report as the shot.
 
 **Gyro for recoil (single-player shooters):** click **While firing** or **Aiming or firing** under
 Quick setup. The gyro then turns on while R2 (or L2 or R2) is held, and you counter recoil by tilting the
@@ -294,7 +323,8 @@ Try the UI without a controller with `EdgePad --demo`, which simulates one.
 ### Project layout
 
 ```
-src/core/       platform independent: stick/trigger processing, RC filter, remapping pipeline,
+src/core/       platform independent: stick profiles and shaping, trigger processing, RC filter,
+                remapping pipeline,
                 DualSense HID protocol, virtual DualSense (descriptors, reports, USB/IP protocol),
                 virtual controller reports and motion calibration, lightbar effects, automatic
                 profiles, share codes, controller tester, config JSON, versions, SHA-256 (unit tested)

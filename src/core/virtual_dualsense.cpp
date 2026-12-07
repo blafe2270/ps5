@@ -4,6 +4,7 @@
 #include <map>
 
 #include "core/axis.hpp"
+#include "core/stick_shape.hpp"
 
 namespace edgepad::virtual_dualsense {
 namespace {
@@ -186,10 +187,13 @@ std::array<uint8_t, kInputReportSize> buildInputReport(const OutputState& s) {
         b[52] = static_cast<uint8_t>(level | (s.charging ? 0x10 : 0x00));
     }
 
-    b[0] = stickToRaw(s.lx);
-    b[1] = stickToRaw(-s.ly);  // 0 = up
-    b[2] = stickToRaw(s.rx);
-    b[3] = stickToRaw(-s.ry);
+    // The sticks and triggers arrive already shaped by Pipeline::process (the feel profiles live in
+    // core/stick_shape.hpp). This is the exact write into the report bytes the USB/IP transport
+    // sends - never a second processing pass.
+    b[0] = toReportByte(s.lx);
+    b[1] = toReportByte(-s.ly);  // 0 = up
+    b[2] = toReportByte(s.rx);
+    b[3] = toReportByte(-s.ry);
     b[4] = triggerToRaw(s.l2);
     b[5] = triggerToRaw(s.r2);
 

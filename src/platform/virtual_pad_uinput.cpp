@@ -13,6 +13,7 @@
 #include <map>
 
 #include "core/axis.hpp"
+#include "core/stick_shape.hpp"
 
 namespace edgepad {
 namespace {
@@ -48,8 +49,8 @@ public:
             ok &= emit(EV_KEY, code, value);
         }
 
-        // Exact 1:1 conversions (see core/axis.hpp).
-        auto thumb = [](float v) { return static_cast<int>(stickToThumb(v)); };
+        // Exact 1:1 conversions (see core/axis.hpp, and toThumbAxis in core/stick_shape.hpp).
+        auto thumb = [](float v) { return static_cast<int>(toThumbAxis(v)); };
         auto trigger = [](float v) { return static_cast<int>(triggerToRaw(v)); };
         ok &= emit(EV_ABS, ABS_X, thumb(s.lx));
         ok &= emit(EV_ABS, ABS_Y, thumb(-s.ly));  // evdev: down is positive

@@ -20,6 +20,13 @@ void normalizeStick(StickSettings& s) {
     s.rcFilter = clampRange(s.rcFilter, -1.0f, 1.0f);
     if (s.shape >= DeadzoneShape::Count) s.shape = DeadzoneShape::Radial;
     if (s.curve >= Curve::Count) s.curve = Curve::Default;
+    // Feel profile: repair the enum and clamp the tuning constants into usable ranges.
+    if (s.feel.profile >= StickProfile::Count) s.feel.profile = StickProfile::PlayStationStock;
+    s.feel.axialDeadzone = clampRange(s.feel.axialDeadzone, 0.0f, kAxialDeadzoneMax);
+    s.feel.radialDeadzone = clampRange(s.feel.radialDeadzone, 0.0f, kRadialDeadzoneMax);
+    s.feel.responseExponent = clampRange(s.feel.responseExponent, kResponseExponentMin, kResponseExponentMax);
+    s.feel.outerGain = clampRange(s.feel.outerGain, kStickGainMin, kStickGainMax);
+    s.feel.gameSirGain = clampRange(s.feel.gameSirGain, kStickGainMin, kStickGainMax);
     for (auto& p : s.customCurve) {
         p.x = clampRange(p.x, 0.01f, 0.99f);
         p.y = clampRange(p.y, 0.0f, 1.0f);

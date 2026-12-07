@@ -11,6 +11,11 @@ TEST_CASE("config survives a JSON round trip") {
     cfg.settings.gameLightbar = true;
     cfg.settings.activeProfile = 1;
     cfg.profiles[1].rightStick.rcFilter = -0.4f;
+    cfg.profiles[0].leftStick.feel.enabled = true;  // per stick, not per profile
+    cfg.profiles[0].leftStick.feel.profile = StickProfile::XboxFeel;
+    cfg.profiles[0].leftStick.feel.radialDeadzone = 0.08f;
+    cfg.profiles[0].leftStick.feel.gamesirRawMode = true;
+    cfg.profiles[0].leftStick.feel.gameSirGain = 1.2f;
     cfg.profiles[1].rightStick.curve = Curve::Custom;
     cfg.profiles[1].rightStick.customCurve = {{0.2f, 0.3f}, {0.6f, 0.5f}};
     cfg.profiles[0].buttons[static_cast<size_t>(index(Button::PaddleLeft))] = Binding::toButton(Button::R2);
@@ -23,6 +28,12 @@ TEST_CASE("config survives a JSON round trip") {
     const Config loaded = configFromJson(configToJson(cfg), &warning);
     CHECK(warning.empty());
     CHECK(loaded == cfg);
+    CHECK(loaded.profiles[0].leftStick.feel.enabled);
+    CHECK(loaded.profiles[0].leftStick.feel.profile == StickProfile::XboxFeel);
+    CHECK(loaded.profiles[0].leftStick.feel.radialDeadzone == doctest::Approx(0.08f));
+    CHECK(loaded.profiles[0].leftStick.feel.gamesirRawMode);
+    CHECK(loaded.profiles[0].leftStick.feel.gameSirGain == doctest::Approx(1.2f));
+    CHECK_FALSE(loaded.profiles[0].rightStick.feel.enabled);
 }
 
 TEST_CASE("broken JSON falls back to defaults") {
@@ -40,7 +51,9 @@ TEST_CASE("out of range and unknown values are repaired") {
             "name": "Mine",
             "hotkey": "l1",
             "lightbar": [300, -5, 128],
-            "left_stick": {"deadzone": 5.0, "curve": "banana", "rc_filter": -3, "anti_deadzone": 0.25},
+            "left_stick": {"deadzone": 5.0, "curve": "banana", "rc_filter": -3, "anti_deadzone": 0.25,
+                           "feel": {"enabled": true, "profile": "banana", "outer_gain": 99,
+                                    "radial_deadzone": -1, "response_exponent": 0}},
             "l2": {"max_range": 0.0, "mode": "hair", "resistance_strength": 99},
             "buttons": {"paddle_left": "r2", "cross": "none", "fn_left": "paddle_right", "l2": "cross"}
         }]
@@ -59,6 +72,11 @@ TEST_CASE("out of range and unknown values are repaired") {
     CHECK(p.leftStick.curve == Curve::Default);
     CHECK(p.leftStick.rcFilter == doctest::Approx(-1.0f));
     CHECK(p.leftStick.antiDeadzone == doctest::Approx(0.25f));
+    CHECK(p.leftStick.feel.enabled);
+    CHECK(p.leftStick.feel.profile == StickProfile::PlayStationStock);  // unknown profile: pass-through
+    CHECK(p.leftStick.feel.outerGain == doctest::Approx(1.5f));         // clamped into range
+    CHECK(p.leftStick.feel.radialDeadzone == 0.0f);
+    CHECK(p.leftStick.feel.responseExponent == doctest::Approx(0.25f));
     CHECK(p.l2.mode == TriggerMode::HairTrigger);
     CHECK(p.l2.resistanceStrength == 8);
     CHECK(p.l2.maxRange >= p.l2.deadzone + 0.02f);

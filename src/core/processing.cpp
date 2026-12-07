@@ -89,9 +89,16 @@ float applyCurve(float t, Curve curve, float intensity, const std::vector<CurveP
     return t;
 }
 
+bool usesManualStickChain(const StickSettings& s) { return !s.feel.enabled; }
+
 bool isOneToOne(const StickSettings& s) {
-    return s.deadzone <= 0.0f && s.outerDeadzone <= 0.0f && s.antiDeadzone <= 0.0f && s.curve == Curve::Default &&
-           s.rcFilter == 0.0f && !s.invertX && !s.invertY;
+    // With a feel profile on, that profile is the whole chain: the manual dead zone / curve fields
+    // are not used at all, so only the profile itself can change the stick.
+    const bool chainUntouched =
+        usesManualStickChain(s)
+            ? (s.deadzone <= 0.0f && s.outerDeadzone <= 0.0f && s.antiDeadzone <= 0.0f && s.curve == Curve::Default)
+            : !changesStick(s.feel);
+    return chainUntouched && s.rcFilter == 0.0f && !s.invertX && !s.invertY;
 }
 
 bool isOneToOne(const TriggerSettings& t) {
@@ -105,6 +112,13 @@ Vec2 processStick(float x, float y, const StickSettings& s) {
     x = clamp11(x);
     y = clamp11(y);
     const float dz = clamp01(s.deadzone);
+
+    if (!usesManualStickChain(s)) {
+        // One shaped pass: the profile replaces the manual dead zone / curve chain for this stick,
+        // so a sample is never processed twice. Stateless and allocation free.
+        const StickSample sample = ProcessStick(s.feel, {x, y});
+        return {sample.x, sample.y};
+    }
 
     if (s.shape == DeadzoneShape::Axial) {
         auto axis = [&](float v) {
@@ -194,6 +208,7 @@ float TriggerProcessor::apply(float value, const TriggerSettings& s, float dtSec
         extreme_ = 0.0f;
         out = processTrigger(value, s);
     }
+    active_ = out > 0.0f;
     if (!s.turbo) {
         turbo_.reset();
         return out;
@@ -228,6 +243,7 @@ float TriggerProcessor::hair(float value, const TriggerSettings& s) {
 }
 
 void TriggerProcessor::reset() {
+    active_ = false;
     pressed_ = false;
     extreme_ = 0.0f;
     turbo_.reset();

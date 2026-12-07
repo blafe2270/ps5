@@ -123,6 +123,9 @@ TEST_CASE("share codes: a heavily customized profile round-trips") {
     p.name = "Warzone sweat";
     p.hotkey.reset();
     p.rightStick.antiDeadzone = 0.17f;
+    p.leftStick.feel.enabled = true;
+    p.leftStick.feel.profile = StickProfile::XboxFeel;
+    p.leftStick.feel.outerGain = 1.1f;
     p.rightStick.curve = Curve::Custom;
     p.rightStick.customCurve = {{0.2f, 0.1f}, {0.6f, 0.5f}};
     p.rightStick.rcFilter = -0.35f;
